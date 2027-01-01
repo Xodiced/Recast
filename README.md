@@ -59,12 +59,6 @@ You need Xcode 26 or later, or its Command Line Tools.
 ./build.sh --open
 ```
 
-With only the Command Line Tools 27 installed, that fails with "plugin for module 'SwiftUIMacros' not found". Build against the macOS 26 SDK instead, which they include:
-
-```bash
-SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk ./build.sh --open
-```
-
 This builds `Recast.app` in the project folder and opens it. You can also open `Recast.xcodeproj` and press Run. The layered Liquid Glass icon needs the full Xcode; without it, `build.sh` uses a flat icon.
 
 The app is signed only for running locally. It isn't notarized.

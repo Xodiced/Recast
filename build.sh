@@ -7,6 +7,13 @@ if ! xcrun --find swift >/dev/null 2>&1; then
   echo "Swift is not installed. Run: xcode-select --install"; exit 1
 fi
 
+# Version 27 of the Command Line Tools lacks the SwiftUI macros its own SDK needs.
+# The macOS 26 SDK that comes with them works without. Xcode has everything.
+TOOLS="$(xcode-select -p)"
+if [[ -z "${SDKROOT:-}" && ! -d "$TOOLS/Platforms" && -d "$TOOLS/SDKs/MacOSX26.sdk" ]]; then
+  export SDKROOT="$TOOLS/SDKs/MacOSX26.sdk"
+fi
+
 swift build -c release
 BIN="$(swift build -c release --show-bin-path)/Recast"
 APP="Recast.app"
