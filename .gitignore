@@ -1,0 +1,5 @@
+.build/
+Recast.app/
+.DS_Store
+xcuserdata/
+Samples/
