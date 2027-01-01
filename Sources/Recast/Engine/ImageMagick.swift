@@ -62,21 +62,22 @@ struct ImageMagick: Sendable {
         }
     }
 
-    func thumbnail(for url: URL) async -> Data? {
+    /// A small PNG of the whole picture, the right way up.
+    func thumbnail(for url: URL, size: Int = 240) async -> Data? {
         let data = try? await withSafePaths(url) { input, _ in
-            try await Subprocess().run(converter, [input, "-auto-orient", "-thumbnail", "240x240>", "-depth", "8", "png:-"]).output
+            try await Subprocess().run(converter, [input, "-auto-orient", "-thumbnail", "\(size)x\(size)>", "-depth", "8", "png:-"]).output
         }
         return data?.isEmpty == false ? data : nil
     }
 
     // MARK: Converting
 
-    func convert(_ url: URL, info: MediaInfo, to format: OutputFormat, settings: ConversionSettings) async throws -> URL {
+    func convert(_ url: URL, info: MediaInfo, edits: Edits, to format: OutputFormat, settings: ConversionSettings) async throws -> URL {
         guard let image = info.image else { throw ConversionError.unreadable }
         return try await OutputFile.save(url, as: format, in: settings.outputFolder) { partial in
             try await withSafePaths(url, partial) { input, output in
                 func write(quality: Int, scale: Double = 1) async throws -> Double {
-                    let arguments = [input] + Self.adjustments(image, format, settings, scale: scale)
+                    let arguments = [input] + Self.adjustments(image, edits, format, settings, scale: scale)
                         + Self.encoding(format, quality: quality)
                         // Named outright, or it would quietly write another format when it can't do this one.
                         + ["\(format.rawValue):\(output)"]
@@ -124,17 +125,25 @@ struct ImageMagick: Sendable {
     }
 
     /// Everything done to the picture before it's written.
-    private static func adjustments(_ image: MediaInfo.Stream, _ format: OutputFormat, _ settings: ConversionSettings,
-                                    scale: Double) -> [String] {
+    private static func adjustments(_ image: MediaInfo.Stream, _ edits: Edits, _ format: OutputFormat,
+                                    _ settings: ConversionSettings, scale: Double) -> [String] {
         // Turn the pixels themselves, since not every app honors the orientation tag.
         var args = ["-auto-orient"]
+        if edits.turns != 0 { args += ["-rotate", "\(edits.turns * 90)"] }
+        if edits.isFlipped { args += ["-flop"] }
+        // Without +repage, the result would remember where in the larger picture it came from.
+        if let c = edits.cropPixels(image.width, image.height, even: false) {
+            args += ["+repage", "-crop", "\(c.width)x\(c.height)+\(c.x)+\(c.y)"]
+        }
+        if edits.turnsOrCrops { args += ["+repage"] }
+        let size = edits.size(image.width, image.height, even: false)
 
         let limit = Double(settings.resolution.rawValue)
-        let short = Double(min(image.width, image.height))
+        let short = Double(min(size.width, size.height))
         let factor = (limit > 0 && short > limit ? limit / short : 1) * scale
         if factor < 1 {
-            let width = max(Int((Double(image.width) * factor).rounded()), 1)
-            let height = max(Int((Double(image.height) * factor).rounded()), 1)
+            let width = max(Int((Double(size.width) * factor).rounded()), 1)
+            let height = max(Int((Double(size.height) * factor).rounded()), 1)
             args += ["-resize", "\(width)x\(height)!"]
         }
         if image.isCMYK && format != .tiff {

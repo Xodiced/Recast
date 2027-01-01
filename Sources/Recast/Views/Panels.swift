@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 extension ConversionQueue {
     func chooseFiles() {
@@ -18,5 +19,14 @@ extension ConversionQueue {
         panel.prompt = "Save Here"
         panel.directoryURL = settings.outputFolder
         if panel.runModal() == .OK { settings.outputFolder = panel.url }
+    }
+
+    func chooseSubtitles(near video: URL) -> URL? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = FFmpeg.subtitleExtensions.compactMap { UTType(filenameExtension: $0) }
+        panel.directoryURL = video.deletingLastPathComponent()
+        panel.prompt = "Add"
+        panel.message = "Choose an SRT, ASS or WebVTT subtitle file."
+        return panel.runModal() == .OK ? panel.url : nil
     }
 }

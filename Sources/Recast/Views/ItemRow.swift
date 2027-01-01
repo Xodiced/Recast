@@ -4,34 +4,68 @@ struct ItemRow: View {
     @Environment(ConversionQueue.self) private var queue
     let item: ConversionItem
     let showImageSetup: () -> Void
-    @State private var isTrimming = false
+    /// Opens the Edit window, or the list of clips for a joined file.
+    let edit: (EditView.Pane?) -> Void
+    @State private var isShowingWarning = false
 
     var body: some View {
         HStack(spacing: 12) {
             thumbnail
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.url.lastPathComponent)
+                Text(item.name)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(item.url.path)
+                    .help(item.isJoined ? item.parts.map(\.url.lastPathComponent).joined(separator: "\n") : item.url.path)
                 status
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                if let lost = shownWarning { warning(lost) }
             }
             Spacer(minLength: 8)
             controls
         }
         .padding(.vertical, 4)
-        .sheet(isPresented: $isTrimming) {
-            if let info = item.info, let duration = info.duration {
-                TrimView(item: item, info: info, duration: duration)
-            }
+    }
+
+    /// Before converting, and after, in case it was missed.
+    private var shownWarning: LostSubtitles? {
+        switch item.state {
+        case .ready, .done: item.lostSubtitles
+        default: nil
         }
     }
 
-    /// Too short to be worth cutting, or of unknown length, means no trimming.
-    private var canTrim: Bool { (item.info?.duration ?? 0) > TrimView.shortest * 2 }
+    private func warning(_ lost: LostSubtitles) -> some View {
+        Button { isShowingWarning = true } label: {
+            Label(lost.headline(isDone: item.isFinished), systemImage: "exclamationmark.triangle.fill")
+                .font(.callout)
+                .foregroundStyle(.orange)
+                .lineLimit(1)
+        }
+        .buttonStyle(.plain)
+        .help("Show what can be done about it")
+        .popover(isPresented: $isShowingWarning, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(lost.explanation(format: item.format))
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    if lost.fitInMKV {
+                        Button("Convert to MKV") {
+                            isShowingWarning = false
+                            queue.setFormat(.mkv, for: item)
+                        }
+                    }
+                    Button(item.isJoined ? "Show Clips\u{2026}" : "Burn In\u{2026}") {
+                        isShowingWarning = false
+                        edit(.subtitles)
+                    }
+                }
+            }
+            .padding(16)
+            .frame(width: 320)
+        }
+    }
 
     private var thumbnail: some View {
         ZStack {
@@ -61,11 +95,8 @@ struct ItemRow: View {
         case .reading:
             Text("Reading…")
         case .ready:
-            if let trim = item.trim {
-                Text("Trimmed to \(TimeCode.string(trim.length)) · \(item.info?.summary ?? "")")
-            } else {
-                Text(item.info?.summary ?? "")
-            }
+            let changes = item.isJoined ? "\(item.parts.count) clips" : item.edits.summary
+            Text([changes, item.info?.summary ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
         case .waiting:
             Text("Waiting…")
         case .converting(let progress):
@@ -97,7 +128,7 @@ struct ItemRow: View {
     private func sizeChange(_ bytes: Int64) -> String {
         let size = MediaInfo.format(bytes: bytes)
         // Comparing part of a file with the whole of it would be misleading.
-        guard item.trim == nil, let before = item.info?.fileSize, before > 0, bytes > 0, bytes < before else { return size }
+        guard item.clips.allSatisfy({ $0.edits.trim == nil }), let before = item.info?.fileSize, before > 0, bytes > 0, bytes < before else { return size }
         let saved = Int((1 - Double(bytes) / Double(before)) * 100)
         return saved > 0 ? "\(size), \(saved)% smaller" : size
     }
@@ -131,9 +162,12 @@ struct ItemRow: View {
             }
             .labelsHidden()
             .fixedSize()
-            if canTrim {
-                iconButton("Trim", "scissors") { isTrimming = true }
-                    .foregroundStyle(item.trim == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+            if item.isJoined {
+                iconButton("Arrange Clips", "list.number") { edit(nil) }
+                    .foregroundStyle(.tint)
+            } else if item.canEdit {
+                iconButton("Edit", "slider.horizontal.3") { edit(nil) }
+                    .foregroundStyle(item.edits == Edits() ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
             }
             iconButton("Remove", "xmark") { queue.remove(item) }
         }
@@ -144,6 +178,30 @@ struct ItemRow: View {
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .help(title)
+    }
+}
+
+extension LostSubtitles {
+    func headline(isDone: Bool) -> String {
+        let what = switch reason {
+        case .pictureBased: "Picture-based subtitles"
+        case .format, .joining: "Subtitles"
+        }
+        return what + (isDone ? " were left out" : " will be left out")
+    }
+
+    func explanation(format: OutputFormat) -> String {
+        let tracks = count == 1 ? "1 subtitle track" : "\(count) subtitle tracks"
+        return switch reason {
+        case .pictureBased:
+            "This file has \(tracks) stored as pictures, as on DVDs and Blu-rays. \(format.name) can\u{2019}t hold that kind. "
+                + (fitInMKV ? "Convert to MKV to keep them, or burn one into the picture." : "You can burn one into the picture instead.")
+        case .format:
+            "\(format.name) can\u{2019}t hold \(tracks) from this file. "
+                + (fitInMKV ? "Convert to MKV to keep them, or burn one into the picture." : "You can burn one into the picture instead.")
+        case .joining:
+            "Joined files don\u{2019}t keep subtitle tracks. To see them anyway, edit each clip and burn its subtitles into the picture."
+        }
     }
 }
 

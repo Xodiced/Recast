@@ -6,6 +6,7 @@ struct MediaInfo: Sendable {
         var index: Int
         var codec: String
         var channels = 0
+        var sampleRate = 48_000
         var width = 0
         var height = 0
         var bitDepth = 8
@@ -15,6 +16,19 @@ struct MediaInfo: Sendable {
         var isHDR: Bool { ["smpte2084", "arib-std-b67"].contains(transfer) }
         var isInterlaced = false
         var isCMYK = false
+        /// How wide each pixel is meant to be shown. Old formats such as DVD don't use square ones.
+        var pixelAspect = 1.0
+        /// The formula behind the colors, such as "bt709". Often missing.
+        var matrix = ""
+        var language: String?
+        var title: String?
+
+        /// Sound with more than 16 bits, or that might have.
+        var isDeep: Bool { ["pcm_s24le", "pcm_s24be", "pcm_s32le", "pcm_f32le", "flac", "alac"].contains(codec) }
+        /// Subtitles stored as pictures of text, as on DVDs and Blu-rays.
+        var isPictureSubtitle: Bool {
+            ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"].contains(codec)
+        }
     }
 
     var duration: Double?
@@ -80,6 +94,10 @@ extension MediaInfo {
             var avg_frame_rate: String?
             var duration: String?
             var disposition: [String: Int]?
+            var sample_rate: String?
+            var sample_aspect_ratio: String?
+            var color_space: String?
+            var tags: [String: String]?
             var side_data_list: [SideData]?
         }
         var format: Format?
@@ -101,13 +119,21 @@ extension MediaInfo {
             .flatMap(Double.init).flatMap { $0 > 0 ? $0 : nil }
 
         for s in streams {
-            guard let codec = s.codec_name else { continue }
+            // Subtitles are counted even if unknown, since ffmpeg's subtitle filter goes by their order.
+            guard let codec = s.codec_name ?? (s.codec_type == "subtitle" ? "unknown" : nil) else { continue }
             var stream = Stream(index: s.index, codec: codec)
+            stream.language = s.tags?["language"].flatMap { $0 == "und" ? nil : $0 }
+            stream.title = s.tags?["title"]
             switch s.codec_type {
             case "video":
                 let rotation = abs(Int(s.side_data_list?.compactMap(\.rotation).first ?? 0)) % 180
                 stream.width = (rotation == 90 ? s.height : s.width) ?? 0
                 stream.height = (rotation == 90 ? s.width : s.height) ?? 0
+                let aspect = (s.sample_aspect_ratio ?? "").split(separator: ":").compactMap { Double($0) }
+                if aspect.count == 2, aspect[0] > 0, aspect[1] > 0 {
+                    stream.pixelAspect = rotation == 90 ? aspect[1] / aspect[0] : aspect[0] / aspect[1]
+                }
+                stream.matrix = s.color_space.flatMap { $0 == "unknown" ? nil : $0 } ?? ""
                 let pix = s.pix_fmt ?? ""
                 stream.bitDepth = ["p10", "10le", "10be", "12le", "12be", "16le"].contains { pix.contains($0) } ? 10 : 8
                 stream.transfer = s.color_transfer ?? ""
@@ -121,6 +147,7 @@ extension MediaInfo {
                 }
             case "audio":
                 stream.channels = s.channels ?? 2
+                stream.sampleRate = s.sample_rate.flatMap { Int($0) } ?? 48_000
                 audio.append(stream)
             case "subtitle":
                 subtitles.append(stream)

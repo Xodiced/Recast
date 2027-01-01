@@ -11,6 +11,11 @@ Recast is a SwiftUI front end for [ffmpeg](https://ffmpeg.org) and [ImageMagick]
 - Offers three quality levels, plus **Fit a File Size**, which keeps each file under a number of megabytes you choose.
 - Limits the picture to 4K, 1080p, 720p or 480p, and never enlarges it.
 - Trims video and audio, with a preview of the first and last frames or the waveform.
+- Rotates, flips and crops video and images, and can find black bars by itself.
+- Joins videos, or audio files, into one. Select them in the list and press Join.
+- Adds subtitles from an SRT, ASS or WebVTT file, or burns them into the picture, including the picture-based ones from DVDs and Blu-rays.
+- Warns when a format can't hold a file's subtitles.
+- Makes quiet sound louder without distorting the loud parts.
 - Uses the Mac's hardware encoders for H.264, HEVC and ProRes, and falls back to software if they fail.
 - Keeps HDR in HEVC and ProRes, and converts it to standard color for other formats.
 - Can remove photo metadata, such as where and when a photo was taken.
@@ -26,6 +31,7 @@ Original files are never changed or overwritten. Results are saved next to the o
 | Image | JPEG, PNG, WebP, HEIC, AVIF, TIFF |
 
 - **Quick Copy** repackages H.264, HEVC and AV1 video as MP4 without re-encoding the picture. Other video is converted to H.264.
+- Joined clips are always re-encoded, at the size of the largest clip. They keep one audio track each, and only the subtitles that are burned in.
 - Videos can also be converted to an audio format, which extracts the first audio track.
 - **Fit a File Size** works with MP4 (H.264 and HEVC), MKV, WebM, JPEG, WebP, HEIC and AVIF.
 
@@ -49,7 +55,7 @@ Or with Homebrew:
 brew install ffmpeg-full imagemagick
 ```
 
-On Homebrew, use `ffmpeg-full`, because the basic `ffmpeg` can't convert HDR. If a tool is missing, Recast shows these commands.
+On Homebrew, use `ffmpeg-full`, because the basic `ffmpeg` can't convert HDR or burn in subtitles. If a tool is missing, Recast shows these commands.
 
 ## Build
 
@@ -70,6 +76,7 @@ Everything is in `Sources/Recast`:
 | File | What it does |
 | --- | --- |
 | `Engine/OutputFormat.swift` | The formats and options |
+| `Engine/Edits.swift` | What can be changed about a file, and joining |
 | `Engine/FFmpegCommand.swift` | The ffmpeg arguments for each format |
 | `Engine/SizeBudget.swift` | Bitrates and picture size for Fit a File Size |
 | `Engine/MediaInfo.swift` | Reads ffprobe's report |

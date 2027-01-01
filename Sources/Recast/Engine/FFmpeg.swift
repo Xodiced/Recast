@@ -78,14 +78,43 @@ struct FFmpeg: Sendable {
         return data
     }
 
-    /// Converts a file and returns where it was saved.
-    func convert(_ input: URL, info: MediaInfo, trim: Trim?, to format: OutputFormat, settings: ConversionSettings,
-                 onProgress: @escaping @Sendable (ConversionProgress) -> Void) async throws -> URL {
-        if format.isAudio && info.audio.isEmpty { throw ConversionError.noAudio }
+    /// Where the black bars around a picture end, in fractions of it. nil if there are none.
+    func findBlackBars(in url: URL, info: MediaInfo) async -> CGRect? {
+        guard let video = info.video, video.width > 0, video.height > 0 else { return nil }
+        var found: CGRect?
+        // Dark scenes look like bars, so look in several places and keep the largest picture seen.
+        for part in [0.1, 0.25, 0.4, 0.55, 0.7, 0.85] {
+            let result = try? await Subprocess().run(ffmpeg, [
+                "-hide_banner", "-nostdin", "-nostats", "-ss", String(format: "%.3f", (info.duration ?? 0) * part),
+                "-i", url.path, "-map", "0:\(video.index)", "-frames:v", "12",
+                "-vf", "cropdetect=round=2:skip=0:reset=0", "-f", "null", "/dev/null",
+            ])
+            guard !Task.isCancelled else { return nil }
+            guard let last = result?.errors.components(separatedBy: " crop=").dropFirst().last else { continue }
+            let n = last.prefix { $0.isNumber || $0 == ":" || $0 == "-" }.split(separator: ":").compactMap { Double($0) }
+            // An all-black frame gives a size below zero.
+            guard n.count == 4, n[0] > 0, n[1] > 0 else { continue }
+            let rect = CGRect(x: n[2], y: n[3], width: n[0], height: n[1])
+            found = found?.union(rect) ?? rect
+        }
+        let (width, height) = (Double(video.width), Double(video.height))
+        guard let found, found.width < width - 4 || found.height < height - 4 else { return nil }
+        return CGRect(x: found.minX / width, y: found.minY / height, width: found.width / width, height: found.height / height)
+    }
 
-        return try await OutputFile.save(input, as: format, in: settings.outputFolder) { partial in
-            var command = FFmpegCommand(input: input, output: partial, info: info, format: format,
-                                        settings: settings, hardware: settings.useHardware, trim: trim)
+    /// Converts a file, or joins several into one, and returns where it was saved.
+    func convert(_ clips: [Clip], to format: OutputFormat, settings: ConversionSettings,
+                 onProgress: @escaping @Sendable (ConversionProgress) -> Void) async throws -> URL {
+        if format.isAudio && clips.allSatisfy(\.info.audio.isEmpty) { throw ConversionError.noAudio }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("recast-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let clips = format.isAudio ? clips : try Self.prepareSubtitles(clips, in: folder)
+
+        let first = clips[0].url
+        let name = clips.count > 1 ? first.deletingPathExtension().lastPathComponent + " (Joined)" : nil
+        return try await OutputFile.save(first, named: name, as: format, in: settings.outputFolder) { partial in
+            var command = FFmpegCommand(clips: clips, output: partial, format: format,
+                                        settings: settings, hardware: settings.useHardware)
             do {
                 try await encode(&command, onProgress: onProgress)
             } catch let error as ConversionError where command.hardware && command.canUseHardware {
@@ -95,6 +124,41 @@ struct FFmpeg: Sendable {
                 onProgress(ConversionProgress())
                 try await encode(&command, onProgress: onProgress)
             }
+        }
+    }
+
+    /// Subtitle files ffmpeg can read, by extension.
+    static let subtitleExtensions = ["srt", "ass", "ssa", "vtt"]
+
+    /// Gives files used by filters plain names, and added subtitles the UTF-8 encoding ffmpeg insists on.
+    private static func prepareSubtitles(_ clips: [Clip], in folder: URL) throws -> [Clip] {
+        guard clips.contains(where: { $0.edits.subtitleFile != nil || $0.edits.burn != nil }) else { return clips }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return try clips.enumerated().map { i, clip in
+            var clip = clip
+            if case .track = clip.edits.burn {
+                let link = folder.appendingPathComponent("clip\(i)")
+                try FileManager.default.createSymbolicLink(at: link, withDestinationURL: clip.url)
+                clip.link = link
+            }
+            if let file = clip.edits.subtitleFile {
+                guard let data = try? Data(contentsOf: file) else {
+                    throw ConversionError.failed("Can\u{2019}t read \u{201C}\(file.lastPathComponent)\u{201D}. Add the subtitles again.")
+                }
+                var text: NSString?
+                if let utf8 = String(data: data, encoding: .utf8) {
+                    text = utf8 as NSString
+                } else {
+                    _ = NSString.stringEncoding(for: data, encodingOptions: nil, convertedString: &text, usedLossyConversion: nil)
+                }
+                guard let text, text.length > 0 else {
+                    throw ConversionError.failed("\u{201C}\(file.lastPathComponent)\u{201D} doesn\u{2019}t look like subtitles.")
+                }
+                let copy = folder.appendingPathComponent("subtitles\(i).\(file.pathExtension.lowercased())")
+                try Data((text as String).utf8).write(to: copy)
+                clip.subtitles = copy
+            }
+            return clip
         }
     }
 
@@ -109,13 +173,12 @@ struct FFmpeg: Sendable {
         let output = command.output
 
         // If it fits already, an ordinary conversion usually still does, at full size and quality.
-        let kept = (command.trim?.length).flatMap { length in command.info.duration.map { length / $0 } } ?? 1
-        if Double(command.info.fileSize) * kept <= limit {
+        if command.clips.map(\.bytes).reduce(0, +) <= limit {
             try await run(command, onProgress: onProgress)
             if try OutputFile.size(of: output) <= limit { return }
         }
 
-        command.budget = try SizeBudget(megabytes: settings.targetMegabytes, info: command.info, trim: command.trim,
+        command.budget = try SizeBudget(megabytes: settings.targetMegabytes, info: command.info, duration: command.duration,
                                         format: command.format, maxShortSide: settings.resolution.rawValue)
         defer { command.budget = nil; command.pass = nil }
         let logs = FileManager.default.temporaryDirectory.appendingPathComponent("recast-\(UUID().uuidString)")
@@ -142,7 +205,7 @@ struct FFmpeg: Sendable {
 
     private func run(_ command: FFmpegCommand,
                      onProgress: @escaping @Sendable (ConversionProgress) -> Void) async throws {
-        let duration = command.trim?.length ?? command.info.duration
+        let duration = command.duration
         var position = 0.0
         let result = try await Subprocess().run(ffmpeg, command.arguments) { line in
             let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
@@ -165,6 +228,9 @@ struct FFmpeg: Sendable {
     private static func explain(_ log: String) -> String {
         if log.contains("No such filter: 'zscale'") {
             return "This copy of ffmpeg can\u{2019}t convert HDR. Pick MP4 (HEVC) to keep HDR, or install ffmpeg-full if you use Homebrew."
+        }
+        if log.contains("No such filter: 'subtitles'") {
+            return "This copy of ffmpeg can\u{2019}t burn in subtitles. Install ffmpeg-full if you use Homebrew."
         }
         if log.contains("No space left") { return "The disk is full." }
         let lines = log.split(separator: "\n").suffix(6).joined(separator: "\n")

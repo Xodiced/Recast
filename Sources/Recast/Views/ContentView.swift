@@ -5,6 +5,13 @@ struct ContentView: View {
     @State private var selection: Set<UUID> = []
     @State private var isDropTarget = false
     @State private var isShowingImageSetup = false
+    @State private var editing: Editing?
+
+    private struct Editing: Identifiable {
+        let item: ConversionItem
+        var pane: EditView.Pane?
+        var id: UUID { item.id }
+    }
 
     var body: some View {
         Group {
@@ -22,6 +29,13 @@ struct ContentView: View {
         .frame(minWidth: 660, minHeight: 380)
         .navigationSubtitle(subtitle)
         .sheet(isPresented: $isShowingImageSetup) { ImageSetupView() }
+        .sheet(item: $editing) { editing in
+            if editing.item.isJoined {
+                JoinView(item: editing.item)
+            } else {
+                EditView(item: editing.item, pane: editing.pane)
+            }
+        }
         // Coming back from Terminal is a good moment to look for missing tools again.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if queue.tools == nil || queue.imageTools == nil { queue.findTools() }
@@ -42,6 +56,9 @@ struct ContentView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button("Add Files", systemImage: "plus") { queue.chooseFiles() }
                     .help("Add files or folders")
+                Button("Join", systemImage: "link") { join(selected) }
+                    .help("Join the selected files into one. Select two or more videos, or audio files, first.")
+                    .disabled(!queue.canJoin(selected))
                 Button("Remove Finished", systemImage: "checkmark.circle") { queue.removeFinished() }
                     .help("Remove finished files from the list")
                     .disabled(!queue.hasFinished)
@@ -49,6 +66,15 @@ struct ContentView: View {
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItem(placement: .primaryAction) { ConvertButton() }
         }
+    }
+
+    private var selected: [ConversionItem] { queue.items.filter { selection.contains($0.id) } }
+
+    /// Shows the clips right away, since their order matters.
+    private func join(_ items: [ConversionItem]) {
+        guard let joined = queue.join(items) else { return }
+        selection = [joined.id]
+        editing = Editing(item: joined)
     }
 
     private var subtitle: String {
@@ -80,7 +106,8 @@ struct ContentView: View {
     private var list: some View {
         List(selection: $selection) {
             ForEach(queue.items) { item in
-                ItemRow(item: item, showImageSetup: { isShowingImageSetup = true })
+                ItemRow(item: item, showImageSetup: { isShowingImageSetup = true },
+                        edit: { editing = Editing(item: item, pane: $0) })
                     .contextMenu { menu(for: item) }
             }
         }
@@ -101,6 +128,12 @@ struct ContentView: View {
         Button("Show Original in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
         if item.isFinished {
             Button("Convert Again") { queue.retry(item) }
+        }
+        if selection.contains(item.id), queue.canJoin(selected) {
+            Button("Join \(selected.count) Files") { join(selected) }
+        }
+        if item.isJoined, !item.isActive {
+            Button("Separate Clips") { queue.separate(item) }
         }
         Divider()
         Button("Remove from List") { queue.remove(item) }

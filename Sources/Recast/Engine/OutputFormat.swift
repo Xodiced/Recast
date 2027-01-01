@@ -133,10 +133,3 @@ extension ConversionSettings {
         outputFolder = try c.decodeIfPresent(URL.self, forKey: .outputFolder)
     }
 }
-
-/// The part of a file to convert, in seconds.
-struct Trim: Equatable, Sendable {
-    var start: Double
-    var end: Double
-    var length: Double { end - start }
-}

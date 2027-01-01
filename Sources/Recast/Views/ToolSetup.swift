@@ -77,7 +77,7 @@ private struct InstallCommands: View {
     var body: some View {
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
             row("MacPorts", "sudo port install", ffmpeg: "ffmpeg", imageMagick: "ImageMagick7")
-            // Homebrew's basic ffmpeg can't convert HDR.
+            // Homebrew's basic ffmpeg can't convert HDR or burn in subtitles.
             row("Homebrew", "brew install", ffmpeg: "ffmpeg-full", imageMagick: "imagemagick")
         }
     }

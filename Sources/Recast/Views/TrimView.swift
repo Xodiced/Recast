@@ -2,13 +2,13 @@ import AVFoundation
 import SwiftUI
 
 /// Picks the part of a file to convert.
-struct TrimView: View {
+struct TrimPane: View {
     @Environment(ConversionQueue.self) private var queue
-    @Environment(\.dismiss) private var dismiss
 
     let item: ConversionItem
     let info: MediaInfo
     let duration: Double
+    @Binding var edits: Edits
 
     @State private var start: Double
     @State private var end: Double
@@ -20,21 +20,17 @@ struct TrimView: View {
 
     private static let stripCount = 8
 
-    init(item: ConversionItem, info: MediaInfo, duration: Double) {
+    init(item: ConversionItem, info: MediaInfo, duration: Double, edits: Binding<Edits>) {
         self.item = item
         self.info = info
         self.duration = duration
-        _start = State(initialValue: item.trim?.start ?? 0)
-        _end = State(initialValue: item.trim?.end ?? duration)
+        _edits = edits
+        _start = State(initialValue: edits.wrappedValue.trim?.start ?? 0)
+        _end = State(initialValue: edits.wrappedValue.trim?.end ?? duration)
     }
 
     var body: some View {
         VStack(spacing: 16) {
-            Text(item.url.lastPathComponent)
-                .font(.headline)
-                .lineLimit(1)
-                .truncationMode(.middle)
-
             if info.video != nil {
                 HStack(spacing: 12) {
                     preview(startFrame, label: "First frame")
@@ -72,24 +68,20 @@ struct TrimView: View {
                     }
                 }
                 Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Done") {
-                    queue.setTrim(isWhole ? nil : Trim(start: start, end: end), for: item)
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(20)
-        .frame(width: 600)
-        .onChange(of: start) { player.stop() }
-        .onChange(of: end) { player.stop() }
+        .onChange(of: start) { apply() }
+        .onChange(of: end) { apply() }
         .onDisappear { player.stop() }
         .task(id: start) { await loadFrame(at: start) { startFrame = $0 } }
         // The very end of a file has no frame to show, so step back by one.
         .task(id: end) { await loadFrame(at: end - 1 / (info.video?.frameRate ?? 30)) { endFrame = $0 } }
         .task { await loadTrack() }
+    }
+
+    private func apply() {
+        player.stop()
+        edits.trim = isWhole ? nil : Trim(start: start, end: end)
     }
 
     /// The shortest part that can be kept, in seconds.
@@ -150,7 +142,7 @@ struct TrimView: View {
         try? await Task.sleep(for: .milliseconds(120))
         guard !Task.isCancelled else { return }
         let data = await tools.frame(of: item.url, info: info, at: time, width: 560)
-        guard !Task.isCancelled, let data, let image = NSImage(data: data) else { return }
+        guard !Task.isCancelled, let data, let image = edits.turned(data) else { return }
         show(image)
     }
 
@@ -320,6 +312,6 @@ private struct TimeField: View {
     }
 }
 
-private func clamp(_ value: Double, to range: ClosedRange<Double>) -> Double {
+func clamp(_ value: Double, to range: ClosedRange<Double>) -> Double {
     min(max(value, range.lowerBound), range.upperBound)
 }

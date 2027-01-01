@@ -3,7 +3,7 @@ import Foundation
 enum OutputFile {
     /// Has `work` write to a temporary file, then gives it its real name and returns where it went.
     /// Existing files are never replaced, and nothing is left behind if `work` fails or is cancelled.
-    static func save(_ input: URL, as format: OutputFormat, in chosenFolder: URL?,
+    static func save(_ input: URL, named newName: String? = nil, as format: OutputFormat, in chosenFolder: URL?,
                      work: (URL) async throws -> Void) async throws -> URL {
         let folder = chosenFolder ?? input.deletingLastPathComponent()
         guard FileManager.default.isWritableFile(atPath: folder.path) else {
@@ -14,7 +14,7 @@ enum OutputFile {
         defer { try? FileManager.default.removeItem(at: partial) }
         try await work(partial)
 
-        let name = input.deletingPathExtension().lastPathComponent
+        let name = newName ?? input.deletingPathExtension().lastPathComponent
         while true {
             let output = freeURL(in: folder, name: name, ext: format.fileExtension)
             do {

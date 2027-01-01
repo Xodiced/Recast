@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 @MainActor @Observable
 final class ConversionItem: Identifiable {
@@ -16,14 +17,46 @@ final class ConversionItem: Identifiable {
     var format: OutputFormat
     var info: MediaInfo?
     var thumbnail: Data?
-    /// nil converts the whole file.
-    var trim: Trim?
+    var edits = Edits()
+    /// The files joined into this one, in order. Empty for an ordinary file.
+    fileprivate(set) var parts: [ConversionItem] = []
     @ObservationIgnored var task: Task<Void, Never>?
 
     init(url: URL, format: OutputFormat) {
         self.url = url
         self.format = format
     }
+
+    /// Several files that become one.
+    fileprivate init(joining parts: [ConversionItem], format: OutputFormat) {
+        url = parts[0].url
+        self.parts = parts
+        self.format = format
+        state = .ready
+        partsChanged()
+    }
+
+    fileprivate func partsChanged() {
+        info = MediaInfo(joining: clips)
+        thumbnail = parts.first?.thumbnail
+    }
+
+    var isJoined: Bool { !parts.isEmpty }
+    var name: String {
+        isJoined ? "\(parts[0].url.lastPathComponent) + \(parts.count - 1) more" : url.lastPathComponent
+    }
+
+    /// What goes into the conversion.
+    var clips: [Clip] {
+        if isJoined { return parts.flatMap(\.clips) }
+        return info.map { [Clip(url: url, info: $0, edits: edits)] } ?? []
+    }
+
+    /// Subtitles the picked format can't take along.
+    var lostSubtitles: LostSubtitles? { FFmpegCommand.lostSubtitles(clips, in: format) }
+
+    /// Whether there's anything in the Edit window for this file.
+    var canEdit: Bool { info != nil && !isJoined && !EditView.Pane.available(for: self).isEmpty }
 
     var isActive: Bool {
         switch state {
@@ -42,6 +75,8 @@ final class ConversionItem: Identifiable {
     /// Formats that make sense for this file.
     func accepts(_ format: OutputFormat) -> Bool {
         guard let info else { return true }
+        // Joining always re-encodes, so there is nothing quick about it.
+        if isJoined && format == .mp4Copy { return false }
         if format.isAudio { return !info.audio.isEmpty }
         return format.isImage ? info.image != nil : info.video != nil
     }
@@ -108,7 +143,7 @@ final class ConversionQueue {
     // MARK: Adding and removing
 
     func add(_ urls: [URL]) {
-        let present = Set(items.map(\.url.standardizedFileURL))
+        let present = Set(items.flatMap { [$0] + $0.parts }.map(\.url.standardizedFileURL))
         var seen = present
         for url in urls.flatMap(Self.files) where seen.insert(url.standardizedFileURL).inserted {
             items.append(ConversionItem(url: url, format: format))
@@ -195,10 +230,49 @@ final class ConversionQueue {
         if changed, item.info != nil { item.state = .ready }
     }
 
-    func setTrim(_ trim: Trim?, for item: ConversionItem) {
-        guard !item.isActive, item.trim != trim else { return }
-        item.trim = trim
-        if item.info != nil { item.state = .ready }
+    /// The item may also be one of the clips in a joined file.
+    func setEdits(_ edits: Edits, for item: ConversionItem) {
+        let owner = items.first { $0.parts.contains { $0 === item } } ?? item
+        guard !owner.isActive, item.edits != edits else { return }
+        item.edits = edits
+        if owner.isJoined { owner.partsChanged() }
+        if owner.info != nil { owner.state = .ready }
+    }
+
+    // MARK: Joining
+
+    /// Videos can be joined with videos, and sound with sound. Joined files can be joined further.
+    func canJoin(_ batch: [ConversionItem]) -> Bool {
+        guard batch.count > 1 else { return false }
+        let infos = batch.compactMap(\.info)
+        return infos.count == batch.count && batch.allSatisfy { !$0.isActive }
+            && infos.allSatisfy { $0.image == nil && $0.duration != nil && ($0.video == nil) == (infos[0].video == nil) }
+    }
+
+    /// Replaces the files with a single one that holds them all, in the order of the list.
+    @discardableResult
+    func join(_ batch: [ConversionItem]) -> ConversionItem? {
+        guard canJoin(batch), let index = items.firstIndex(where: { $0.id == batch[0].id }) else { return nil }
+        let joined = ConversionItem(joining: batch.flatMap { $0.isJoined ? $0.parts : [$0] }, format: format)
+        if !joined.accepts(format) { joined.format = joined.info?.video != nil ? .mp4 : audioFormat }
+        items[index] = joined
+        let ids = Set(batch.map(\.id))
+        items.removeAll { ids.contains($0.id) }
+        return joined
+    }
+
+    /// Puts the files of a joined one back in the list.
+    func separate(_ item: ConversionItem) {
+        guard !item.isActive, item.isJoined, let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+        for part in item.parts { part.state = .ready }
+        items.replaceSubrange(index...index, with: item.parts)
+    }
+
+    func moveParts(of item: ConversionItem, from source: IndexSet, to destination: Int) {
+        guard !item.isActive else { return }
+        item.parts.move(fromOffsets: source, toOffset: destination)
+        item.partsChanged()
+        item.state = .ready
     }
 
     func retry(_ item: ConversionItem) {
@@ -243,10 +317,10 @@ final class ConversionQueue {
             let output: URL
             if info.image != nil {
                 guard let imageTools else { throw ConversionError.needsImageMagick }
-                output = try await imageTools.convert(item.url, info: info, to: item.format, settings: settings)
+                output = try await imageTools.convert(item.url, info: info, edits: item.edits, to: item.format, settings: settings)
             } else {
                 output = try await tools.convert(
-                    item.url, info: info, trim: item.trim, to: item.format, settings: settings
+                    item.clips, to: item.format, settings: settings
                 ) { progress in
                     Task { @MainActor in
                         // A late report must not overwrite the final state.

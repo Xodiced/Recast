@@ -9,11 +9,10 @@ struct SizeBudget: Equatable, Sendable {
     var shortSide: Int?
 
     /// Throws if the file can't reasonably be made that small.
-    init(megabytes: Double, info: MediaInfo, trim: Trim?, format: OutputFormat, maxShortSide: Int) throws {
-        guard let video = info.video, let fullDuration = info.duration else {
+    init(megabytes: Double, info: MediaInfo, duration: Double?, format: OutputFormat, maxShortSide: Int) throws {
+        guard let video = info.video, let duration else {
             throw ConversionError.failed("The length of this file is unknown, so it can\u{2019}t be fitted to a size.")
         }
-        let duration = trim?.length ?? fullDuration
 
         // Leave a little for the container.
         let total = (megabytes * 1_000_000 * 0.97 - 5_000) * 8 / duration
