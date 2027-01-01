@@ -13,6 +13,7 @@
 	<key>CFBundleVersion</key><string>1</string>
 	<key>LSMinimumSystemVersion</key><string>26.0</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+	<key>NSHumanReadableCopyright</key><string>Copyright © 2026 Xodice. MIT License.</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSDesktopFolderUsageDescription</key><string>Recast saves converted files next to the originals.</string>
 	<key>NSDocumentsFolderUsageDescription</key><string>Recast saves converted files next to the originals.</string>

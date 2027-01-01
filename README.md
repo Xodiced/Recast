@@ -80,3 +80,7 @@ Everything is in `Sources/Recast`:
 | `Views/` | The interface |
 
 To add a format, add a case to `OutputFormat`. The compiler points out most of what else to fill in; the encoding itself goes in `FFmpegCommand`, or `ImageMagick` for images.
+
+## License
+
+Recast is available under the [MIT License](LICENSE). ffmpeg and ImageMagick are installed separately and have their own licenses.
