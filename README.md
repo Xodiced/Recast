@@ -4,6 +4,10 @@ A small native Mac app for converting video, audio and images. Drop files in, pi
 
 Recast is a SwiftUI front end for [ffmpeg](https://ffmpeg.org) and [ImageMagick](https://imagemagick.org). It covers everyday conversions without exposing every encoder setting.
 
+<p align="center">
+  <img src="docs/screenshot.png" width="560" alt="The Recast window with the Convert to menu open, listing video, audio and image formats">
+</p>
+
 ## Features
 
 - Converts files or whole folders, added by drag and drop, the file picker, the Dock icon or Open With in Finder.
