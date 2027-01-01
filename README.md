@@ -94,4 +94,4 @@ To add a format, add a case to `OutputFormat`. The compiler points out most of w
 
 ## License
 
-Recast is available under the [MIT License](LICENSE). ffmpeg and ImageMagick are installed separately and have their own licenses.
+Recast is available under the [BSD 3-Clause License](LICENSE). ffmpeg and ImageMagick are installed separately and have their own licenses.
