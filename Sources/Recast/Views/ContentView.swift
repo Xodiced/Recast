@@ -42,9 +42,9 @@ struct ContentView: View {
         }
         .overlay {
             if isDropTarget {
-                RoundedRectangle(cornerRadius: 22)
-                    .strokeBorder(Color.accentColor, lineWidth: 3)
-                    .padding(6)
+                ConcentricRectangle(corners: .concentric(minimum: 12), isUniform: true)
+                    .stroke(Color.accentColor, lineWidth: 3)
+                    .padding(7.5)
                     .allowsHitTesting(false)
             }
         }
@@ -59,16 +59,22 @@ struct ContentView: View {
                 Button("Join", systemImage: "link") { join(selected) }
                     .help("Join the selected files into one. Select two or more videos, or audio files, first.")
                     .disabled(!queue.canJoin(selected))
-                Button("Remove Finished", systemImage: "checkmark.circle") { queue.removeFinished() }
+                Button("Remove Finished", systemImage: "text.badge.minus") { queue.removeFinished() }
                     .help("Remove finished files from the list")
                     .disabled(!queue.hasFinished)
             }
             ToolbarSpacer(.fixed, placement: .primaryAction)
             ToolbarItem(placement: .primaryAction) { ConvertButton() }
         }
+        .focusedSceneValue(\.joinFiles, canJoinFromMenu ? { join(selected) } : nil)
     }
 
     private var selected: [ConversionItem] { queue.items.filter { selection.contains($0.id) } }
+
+    /// Not while a sheet is open, which the menu bar would reach past.
+    private var canJoinFromMenu: Bool {
+        editing == nil && !isShowingImageSetup && queue.canJoin(selected)
+    }
 
     /// Shows the clips right away, since their order matters.
     private func join(_ items: [ConversionItem]) {

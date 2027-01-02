@@ -51,7 +51,8 @@ struct ConversionBar: View {
             }
         }
         .padding(16)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        // Follows the curve of the window's own corners.
+        .glassEffect(.regular, in: .rect(corners: .concentric(minimum: 12), isUniform: true))
         .padding([.horizontal, .bottom], 12)
     }
 

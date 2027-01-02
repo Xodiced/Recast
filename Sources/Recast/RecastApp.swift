@@ -19,8 +19,21 @@ struct RecastApp: App {
     }
 }
 
+/// Joins the files selected in the window. Missing when they can't be joined.
+private struct JoinFilesKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+extension FocusedValues {
+    var joinFiles: (() -> Void)? {
+        get { self[JoinFilesKey.self] }
+        set { self[JoinFilesKey.self] = newValue }
+    }
+}
+
 struct AppCommands: Commands {
     let queue: ConversionQueue
+    @FocusedValue(\.joinFiles) private var joinFiles
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -34,6 +47,10 @@ struct AppCommands: Commands {
             Button("Stop") { queue.cancelAll() }
                 .keyboardShortcut(".")
                 .disabled(!queue.isBusy)
+            Divider()
+            Button("Join Selected Files") { joinFiles?() }
+                .keyboardShortcut("j")
+                .disabled(joinFiles == nil)
             Divider()
             Button("Remove Finished") { queue.removeFinished() }
                 .disabled(!queue.hasFinished)
